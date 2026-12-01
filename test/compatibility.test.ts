@@ -438,6 +438,17 @@ describe("generated runtime compatibility", () => {
 		);
 	});
 
+	test("a path already rendering in the same process shares that render instead of failing", async () => {
+		await control(first, { version: 1, delay: 50 });
+		const results = await Promise.all([
+			regenerate(first, ["/doc"]),
+			regenerate(first, ["/doc"]),
+			regenerate(first, ["/doc"]),
+		]);
+		for (const result of results) expect(result.failed).toEqual([]);
+		await control(first, { version: 1 });
+	});
+
 	test("failed HTML or data renders retain both last-known-good files", async () => {
 		for (const failure of [
 			"failHtml",
