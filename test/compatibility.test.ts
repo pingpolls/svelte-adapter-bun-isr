@@ -115,6 +115,12 @@ async function build(options: Parameters<typeof adapter>[0] = {}) {
 	builder.writeServer = (dest?: string) => {
 		if (!dest) throw new Error("missing destination");
 		writeFileSync(join(dest, "index.js"), serverSource);
+		// The CSS modules Kit writes for `inlineStyleThreshold`.
+		mkdirSync(join(dest, "stylesheets"), { recursive: true });
+		writeFileSync(
+			join(dest, "stylesheets", "0.abc.css.js"),
+			"export default '.a{color:red}';",
+		);
 	};
 	await adapter({
 		out: relative(process.cwd(), dir),
@@ -746,6 +752,15 @@ describe("intercept and singleton", () => {
 			index: 0,
 			count: 3,
 		});
+	});
+});
+
+describe("server output", () => {
+	test("keeps the CSS modules Kit inlines into pages (inlineStyleThreshold)", async () => {
+		const dir = await build({ precompress: false });
+		expect(existsSync(join(dir, "server", "stylesheets", "0.abc.css.js"))).toBe(
+			true,
+		);
 	});
 });
 

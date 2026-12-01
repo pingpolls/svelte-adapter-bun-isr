@@ -524,7 +524,15 @@ export default function (options: AdapterOptions = {}): Adapter {
 				const src = join(tmp, file);
 				if (existsSync(src)) cpSync(src, join(serverDest, file));
 			}
-			for (const dir of ["chunks", "entries", "nodes", ".vite"]) {
+			// `stylesheets` holds the CSS modules Kit inlines (`inlineStyleThreshold`);
+			// pages import them at render time.
+			for (const dir of [
+				"chunks",
+				"entries",
+				"nodes",
+				"stylesheets",
+				".vite",
+			]) {
 				const src = join(tmp, dir);
 				if (existsSync(src)) await copyDir(src, join(serverDest, dir));
 			}
