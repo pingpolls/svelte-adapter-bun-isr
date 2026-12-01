@@ -127,6 +127,9 @@ const STORES_KEY = `${ADAPTER_NAME}/stores`;
  * switches and DDL on an empty file are not covered by busy_timeout under contention)
  * and again, as cheap no-ops, in each process.
  */
+/** WAL size, in pages, past which a checkpoint resets the log (~16 MB at 4 KiB pages). */
+const WAL_RESTART_PAGES = 4096;
+
 const SHARED_STORE_SETUP = [
 	"PRAGMA busy_timeout = 5000",
 	"PRAGMA journal_mode = WAL",
@@ -206,11 +209,15 @@ export function sharedStore(name = "default"): SharedStore {
 	);
 	const deleteQuery = db.query("DELETE FROM kv WHERE ns = ?1 AND key = ?2");
 	const sweepQuery = db.query("DELETE FROM kv WHERE expires <= ?1");
+	const checkpointQuery = db.query("PRAGMA wal_checkpoint(PASSIVE)");
 	const forever = Number.MAX_SAFE_INTEGER;
+	// Writes since the last checkpoint; an idle store never checkpoints.
+	let writes = 0;
 
 	const store: SharedStore = {
 		hit(key, windowSeconds) {
 			const now = Date.now();
+			writes++;
 			const row = hitQuery.get(name, key, now + windowSeconds * 1000, now) as {
 				n: number;
 			};
@@ -223,6 +230,7 @@ export function sharedStore(name = "default"): SharedStore {
 			return row?.value == null ? undefined : (JSON.parse(row.value) as T);
 		},
 		set(key, value, ttlSeconds) {
+			writes++;
 			setQuery.run(
 				name,
 				key,
@@ -234,24 +242,31 @@ export function sharedStore(name = "default"): SharedStore {
 			return getQuery.get(name, key, Date.now()) !== null;
 		},
 		delete(key) {
+			writes++;
 			deleteQuery.run(name, key);
 		},
 		sweep() {
-			sweepQuery.run(Date.now());
+			if (sweepQuery.run(Date.now()).changes > 0) writes++;
 		},
 	};
 	// Jittered so workers don't sweep in lockstep; unref'd so it never keeps a process alive.
 	setInterval(store.sweep, 60_000 + Math.random() * 5_000).unref();
 	// Under saturated multi-process writes the automatic checkpoint never gets a quiet
 	// moment, so the WAL grows without bound (GBs in RAM-backed /dev/shm within a minute).
-	// RESTART briefly blocks writers until the WAL is fully checkpointed, then reuses it.
+	// About once a second, and only after this process wrote, a PASSIVE checkpoint copies
+	// what it can without waiting on anyone. Only when the WAL still holds more than
+	// WAL_RESTART_PAGES does RESTART briefly block writers to reset it.
 	setInterval(
 		() => {
+			if (writes === 0) return;
+			writes = 0;
 			try {
-				db.run("PRAGMA wal_checkpoint(RESTART)");
+				const result = checkpointQuery.get() as { log: number } | null;
+				if (result && result.log > WAL_RESTART_PAGES)
+					db.run("PRAGMA wal_checkpoint(RESTART)");
 			} catch {}
 		},
-		100 + Math.random() * 25,
+		1_000 + Math.random() * 250,
 	).unref();
 	stores.set(name, store);
 	return store;
