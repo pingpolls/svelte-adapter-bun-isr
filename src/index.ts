@@ -1069,7 +1069,7 @@ async function negotiateCompressed(filePath, acceptEncoding) {
   return null;
 }
 
-const isrInFlight = new Set();
+const isrInFlight = new Map(); // path -> Promise<boolean> of its render
 const MAX_IN_FLIGHT = 100; // caps concurrent background renders
 const missingPathsCache = new Map();
 const MAX_MISSING_CACHE = 5000; // bounded negative cache (~1MB worst case)
@@ -1192,19 +1192,30 @@ async function renderAndCommit(path) {
     return true;
 }
 
-/** Re-render one path via SSR and overwrite its prerendered file + index entry. */
-async function regenerateIsr(path) {
+/**
+ * Re-render one path via SSR and overwrite its prerendered file + index entry.
+ * A path already rendering shares that render's result, so an explicit
+ * regenerate() never reports a page as failed just because a visitor's
+ * stale-while-revalidate render of it was running. Only background renders
+ * (\`background: true\`) are dropped past MAX_IN_FLIGHT.
+ */
+function regenerateIsr(path, { background = false } = {}) {
   path = pagePath(path);
-  if (isrInFlight.has(path) || isrInFlight.size >= MAX_IN_FLIGHT) return false;
-  isrInFlight.add(path);
-  try {
-    return await withPathLock(path, () => renderAndCommit(path));
-  } catch (err) {
-    console.error(\`[\${ADAPTER_NAME}] regenerate failed for \${path}\`, err);
-    return false;
-  } finally {
-    isrInFlight.delete(path);
-  }
+  const running = isrInFlight.get(path);
+  if (running) return running;
+  if (background && isrInFlight.size >= MAX_IN_FLIGHT) return Promise.resolve(false);
+  const render = (async () => {
+    try {
+      return await withPathLock(path, () => renderAndCommit(path));
+    } catch (err) {
+      console.error(\`[\${ADAPTER_NAME}] regenerate failed for \${path}\`, err);
+      return false;
+    } finally {
+      isrInFlight.delete(path);
+    }
+  })();
+  isrInFlight.set(path, render);
+  return render;
 }
 
 /** Expand a dynamic route id's entries() into concrete paths, e.g. '/blog/[slug]' -> '/blog/foo'. */
@@ -1654,7 +1665,7 @@ const bunServer = ROLE === 'background' ? null : Bun.serve({
         if (entry.revalidateSec != null) {
           // Pure in-memory age check. No I/O blocking.
           const age = Date.now() - timestamp;
-          if (age > entry.revalidateSec * 1000) regenerateIsr(pathname);
+          if (age > entry.revalidateSec * 1000) regenerateIsr(pathname, { background: true });
         }
 
         const freshFile = Bun.file(filePath);
@@ -1688,7 +1699,7 @@ const bunServer = ROLE === 'background' ? null : Bun.serve({
         if (!lastCheck || now - lastCheck > revalidateSec * 1000) {
           if (missingPathsCache.size >= MAX_MISSING_CACHE) missingPathsCache.clear();
           missingPathsCache.set(pathname, now);
-          regenerateIsr(pathname); // writes to disk for the *next* request if it now exists
+          regenerateIsr(pathname, { background: true }); // writes to disk for the *next* request if it now exists
         }
       }
       return notFound(request.method);
