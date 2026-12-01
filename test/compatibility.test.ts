@@ -449,6 +449,24 @@ describe("generated runtime compatibility", () => {
 		await control(first, { version: 1 });
 	});
 
+	test("a lock left by an earlier run is stale even when its pid is alive again", async () => {
+		const locks = join(dir, "prerendered", ".isr", "locks");
+		mkdirSync(locks, { recursive: true });
+		// This test process is alive: only the run id says the lock is old.
+		writeFileSync(
+			join(locks, Bun.hash("/doc").toString(16)),
+			`${process.pid} an-earlier-run`,
+		);
+		// A supervisor's worker: it knows its run.
+		const worker = await start(dir, { ISR_RUN_ID: "the-current-run" });
+		const result = await Promise.race([
+			regenerate(worker, ["/doc"]),
+			Bun.sleep(10_000).then(() => "timed out"),
+		]);
+		expect(result).not.toBe("timed out");
+		expect((result as { failed: unknown[] }).failed).toEqual([]);
+	});
+
 	test("failed HTML or data renders retain both last-known-good files", async () => {
 		for (const failure of [
 			"failHtml",
