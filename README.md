@@ -319,7 +319,7 @@ A key/value store shared by every process of the deployment, built on `bun:sqlit
 
 `name` isolates key spaces. How it is shared: the supervisor creates one SQLite file in WAL mode inside a private, random-named directory (mode `0700`, in `/dev/shm` when present, otherwise the OS temp dir) so other local users can't read or alter it, prepares it before any worker starts, passes its path as `SHARED_STORE_PATH`, and deletes the directory on exit. Background processes share it too. With `cluster: false` the store is private to the process; set `SHARED_STORE_PATH` yourself (same value on every process, writable by all) to share across separately managed processes, and note that a path you provide is never deleted.
 
-Each call is one synchronous prepared statement, a few microseconds on `/dev/shm`. Writers queue on SQLite's lock (waits up to 5 s), so it fits per-request counters and ban lists; for millions of writes per second or a store shared across machines, use Redis. For the very hottest checks, keep a small per-process `Map` in front (e.g. the IPs already known banned) and fall back to the store on a miss.
+Each call is one synchronous prepared statement, a few microseconds on `/dev/shm`. An idle store costs nothing in the background: a process checkpoints the WAL only after it wrote, about once a second, and resets it once it passes ~16 MB. Writers queue on SQLite's lock (waits up to 5 s), so it fits per-request counters and ban lists; for millions of writes per second or a store shared across machines, use Redis. For the very hottest checks, keep a small per-process `Map` in front (e.g. the IPs already known banned) and fall back to the store on a miss.
 
 ### Singletons: queue workers once per cluster
 
