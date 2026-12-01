@@ -773,6 +773,17 @@ const ISR_ORIGIN = ${JSON.stringify(opts.isrOrigin)};
 const PRERENDERED_HEADERS = ${JSON.stringify(opts.prerenderedHeaders)};
 const ASSET_DIR = join(import.meta.dir, 'client', base);
 const PRERENDERED_DIR = join(import.meta.dir, 'prerendered');
+/**
+ * The supervisor's run id, shared by its workers ('' without a supervisor).
+ * The prerendered folder outlives the processes (a volume, say), and a
+ * restarted container reuses the same small pids, so a lock names its run too:
+ * one left by an earlier run is stale even when its pid is alive again.
+ * Separately managed processes sharing a folder have no run id and fall back
+ * to the pid check and LOCK_STALE_MS.
+ */
+const LOCK_RUN_ID = env('ISR_RUN_ID', '');
+/** No render holds a lock this long; an older one was left behind. */
+const LOCK_STALE_MS = 5 * 60_000;
 
 /**
  * Read a runtime env var under ENV_PREFIX, falling back to a default. Empty,
@@ -1080,10 +1091,11 @@ async function withPathLock(path, operation) {
   await mkdir(lockDir, { recursive: true });
   const lock = join(lockDir, Bun.hash(path).toString(16));
   let fd;
+  let wait = 10;
   while (!fd) {
     try {
       fd = await open(lock, 'wx');
-      try { await fd.writeFile(String(process.pid)); }
+      try { await fd.writeFile(LOCK_RUN_ID ? process.pid + ' ' + LOCK_RUN_ID : String(process.pid)); }
       catch (err) { await fd.close(); await unlink(lock).catch(() => {}); throw err; }
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
@@ -1093,13 +1105,18 @@ async function withPathLock(path, operation) {
       try {
         await mkdir(recovery);
         try {
-          const owner = Number(await readFile(lock, 'utf8').catch(() => ''));
-          if (owner > 0) {
+          const [pid, run] = (await readFile(lock, 'utf8').catch(() => '')).split(' ');
+          const owner = Number(pid);
+          const stats = await stat(lock).catch(() => null);
+          const age = stats ? Date.now() - stats.mtimeMs : 0;
+          const earlierRun = LOCK_RUN_ID !== '' && run !== undefined && run !== '' && run !== LOCK_RUN_ID;
+          if (age > LOCK_STALE_MS || earlierRun) {
+            await unlink(lock).catch(() => {});
+          } else if (owner > 0) {
             try { process.kill(owner, 0); }
             catch (err) { if (err.code === 'ESRCH') await unlink(lock).catch(() => {}); }
-          } else {
-            const stats = await stat(lock).catch(() => null);
-            if (stats && Date.now() - stats.mtimeMs > 30000) await unlink(lock).catch(() => {});
+          } else if (age > 30000) {
+            await unlink(lock).catch(() => {});
           }
         } finally { await rmdir(recovery); }
       } catch (err) {
@@ -1107,7 +1124,9 @@ async function withPathLock(path, operation) {
         const stats = await stat(recovery).catch(() => null);
         if (stats && Date.now() - stats.mtimeMs > 30000) await rmdir(recovery).catch(() => {});
       }
-      await Bun.sleep(10);
+      // Waiting on a long render: back off instead of spinning on the disk.
+      await Bun.sleep(wait);
+      wait = Math.min(wait * 2, 250);
     }
   }
   try {
@@ -1818,6 +1837,8 @@ function removeSharedStore() {
 
 let shuttingDown = false;
 const workers = [];
+/** Shared by this run's workers, so their ISR locks tell an earlier run's apart. */
+const RUN_ID = crypto.randomUUID();
 
 /** Spawn a role's worker i into slot, respawning it on unexpected exit until shutdown begins. */
 function spawnWorker(slot, role, i) {
@@ -1830,6 +1851,7 @@ function spawnWorker(slot, role, i) {
       [ENV_PREFIX + 'WORKER_COUNT']: String(CPUS),
       [ENV_PREFIX + 'BACKGROUND_WORKERS']: String(BACKGROUND_WORKERS),
       [ENV_PREFIX + 'SHARED_STORE_PATH']: SHARED_STORE_PATH,
+      [ENV_PREFIX + 'ISR_RUN_ID']: RUN_ID,
     },
     stdout: 'inherit',
     stderr: 'inherit',
