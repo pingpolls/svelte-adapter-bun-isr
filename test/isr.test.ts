@@ -328,6 +328,17 @@ describe("Manual regeneration API & dynamic ISR routes", () => {
 		expect(await dataResponse.text()).toContain("Hello World");
 	});
 
+	test("a locale-prefixed path regenerates through its unprefixed route", async () => {
+		const result = await postRegenerate(["/id/isr/hello-world"]);
+		expect(result.failed).toEqual([]);
+		expect([...result.created, ...result.regenerated]).toContain(
+			"/id/isr/hello-world",
+		);
+		const page = await fetch(`${baseUrl}/id/isr/hello-world`);
+		expect(page.status).toBe(200);
+		expect(await page.text()).toContain("Hello World");
+	});
+
 	test("Route id with entries() expands every param set", async () => {
 		const result = await postRegenerate(["/isr/todo/[id]"]);
 		expect(result.failed).toEqual([]);
@@ -517,10 +528,14 @@ describe("SSR micro-cache (config.ssrCache)", () => {
 	test("anonymous GETs are served from cache, at most one render per worker", async () => {
 		const seen = await burst("/ssr/cached");
 		const stamps = new Set(
-			seen.map(({ body }) => body.match(/data-testid="rendered-at"[^>]*>(\d+)</)?.[1]),
+			seen.map(
+				({ body }) => body.match(/data-testid="rendered-at"[^>]*>(\d+)</)?.[1],
+			),
 		);
 		expect(stamps.size).toBeLessThanOrEqual(2);
-		expect(seen.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT")).toBe(true);
+		expect(
+			seen.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT"),
+		).toBe(true);
 	});
 
 	test("entries expire after the TTL", async () => {
@@ -528,9 +543,13 @@ describe("SSR micro-cache (config.ssrCache)", () => {
 			(await (await fetch(`${baseUrl}/ssr/cached?ttl`)).text()).match(
 				/data-testid="rendered-at"[^>]*>(\d+)</,
 			)?.[1];
-		const first = new Set((await burst("/ssr/cached?ttl")).map(({ body }) => body));
+		const first = new Set(
+			(await burst("/ssr/cached?ttl")).map(({ body }) => body),
+		);
 		await Bun.sleep(2300);
-		const later = new Set((await burst("/ssr/cached?ttl")).map(({ body }) => body));
+		const later = new Set(
+			(await burst("/ssr/cached?ttl")).map(({ body }) => body),
+		);
 		expect([...later].every((body) => !first.has(body))).toBe(true);
 		expect(await stamp()).toBeDefined();
 	});
@@ -551,21 +570,33 @@ describe("SSR micro-cache (config.ssrCache)", () => {
 			{ authorization: "Bearer token" },
 		]) {
 			const seen = await burst("/ssr/cached", { headers });
-			expect(seen.every(({ res }) => res.headers.get("x-ssr-cache") === null)).toBe(true);
+			expect(
+				seen.every(({ res }) => res.headers.get("x-ssr-cache") === null),
+			).toBe(true);
 		}
 	});
 
 	test("cookie opt-outs: only listed cookies are ignored, others still bypass", async () => {
 		const warm = await burst("/ssr/cookie", { headers: { cookie: "_ga=1" } });
-		expect(warm.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT")).toBe(true);
-		const mixed = await burst("/ssr/cookie", { headers: { cookie: "_ga=1; session=abc" } });
-		expect(mixed.every(({ res }) => res.headers.get("x-ssr-cache") === null)).toBe(true);
+		expect(
+			warm.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT"),
+		).toBe(true);
+		const mixed = await burst("/ssr/cookie", {
+			headers: { cookie: "_ga=1; session=abc" },
+		});
+		expect(
+			mixed.every(({ res }) => res.headers.get("x-ssr-cache") === null),
+		).toBe(true);
 	});
 
 	test("a response that sets a cookie is never cached or shared", async () => {
 		const seen = await burst("/ssr/cookie?set=1");
-		expect(seen.every(({ res }) => res.headers.get("x-ssr-cache") === null)).toBe(true);
-		expect(seen.every(({ res }) => res.headers.get("set-cookie") !== null)).toBe(true);
+		expect(
+			seen.every(({ res }) => res.headers.get("x-ssr-cache") === null),
+		).toBe(true);
+		expect(
+			seen.every(({ res }) => res.headers.get("set-cookie") !== null),
+		).toBe(true);
 	});
 
 	test("Vary splits entries by request header, so visitors never see each other's variant", async () => {
@@ -576,7 +607,9 @@ describe("SSR micro-cache (config.ssrCache)", () => {
 		for (const { body } of a) expect(JSON.parse(body).variant).toBe("a");
 		for (const { body } of b) expect(JSON.parse(body).variant).toBe("b");
 		const again = await burst("/ssr/vary", { headers: { "x-variant": "a" } });
-		expect(again.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT")).toBe(true);
+		expect(
+			again.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT"),
+		).toBe(true);
 		for (const { body } of again) expect(JSON.parse(body).variant).toBe("a");
 	});
 
@@ -588,9 +621,13 @@ describe("SSR micro-cache (config.ssrCache)", () => {
 		// Whatever order the workers learned the dependency in, nobody sees another tenant's render.
 		for (const { body } of a) expect(JSON.parse(body).tenant).toBe("acme");
 		for (const { body } of b) expect(JSON.parse(body).tenant).toBe("globex");
-		const again = await burst("/ssr/tenant", { headers: { "x-tenant": "acme" } });
+		const again = await burst("/ssr/tenant", {
+			headers: { "x-tenant": "acme" },
+		});
 		for (const { body } of again) expect(JSON.parse(body).tenant).toBe("acme");
-		expect(again.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT")).toBe(true);
+		expect(
+			again.some(({ res }) => res.headers.get("x-ssr-cache") === "HIT"),
+		).toBe(true);
 		const none = await burst("/ssr/tenant");
 		for (const { body } of none) expect(JSON.parse(body).tenant).toBeNull();
 	});
@@ -598,7 +635,9 @@ describe("SSR micro-cache (config.ssrCache)", () => {
 	test("renders that read the client address or enumerate headers are never cached", async () => {
 		for (const route of ["/ssr/addr", "/ssr/enum"]) {
 			const seen = await burst(route);
-			expect(seen.every(({ res }) => res.headers.get("x-ssr-cache") === null)).toBe(true);
+			expect(
+				seen.every(({ res }) => res.headers.get("x-ssr-cache") === null),
+			).toBe(true);
 			expect(new Set(seen.map(({ body }) => body)).size).toBeGreaterThan(1);
 		}
 	});

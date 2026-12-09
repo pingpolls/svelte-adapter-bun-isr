@@ -35,6 +35,12 @@ interface AdapterOptions {
 	/** HTTP(S) origin used for ISR renders and the fallback 404. Default: 'http://isr-worker' */
 	isrOrigin?: string;
 	/**
+	 * Language prefixes that a `reroute` hook strips before routing, such as `['id']` for
+	 * `/id/pricing` served by the `/pricing` route. Route lookup (ISR config, `regenerate`)
+	 * ignores the prefix; files and the cache stay keyed by the full path. Default: []
+	 */
+	localePrefixes?: string[];
+	/**
 	 * Extra response headers for prerendered/ISR pages and the adapter's own 404, which are
 	 * served from disk without running SvelteKit's `handle` (security headers, Cache-Control).
 	 * Not applied to client assets or SSR responses. `content-type`, `content-encoding`,
@@ -406,8 +412,10 @@ export default function (options: AdapterOptions = {}): Adapter {
 		compress = false,
 		isrHosts,
 		isrOrigin = "http://isr-worker",
+		localePrefixes = [],
 		prerenderedHeaders = {},
 	} = options;
+	validateLocalePrefixes(localePrefixes);
 	const normalizedHosts = validateIsrOptions(isrHosts, isrOrigin);
 	const extraHeaders = validatePrerenderedHeaders(prerenderedHeaders);
 
@@ -554,6 +562,7 @@ export default function (options: AdapterOptions = {}): Adapter {
 					compress,
 					isrHosts: normalizedHosts,
 					isrOrigin: new URL(isrOrigin).origin,
+					localePrefixes,
 					prerenderedHeaders: extraHeaders,
 				}),
 			);
@@ -619,6 +628,23 @@ const RESERVED_PRERENDERED_HEADERS = new Set([
 	"content-length",
 	"vary",
 ]);
+
+/** Locale prefixes are single path segments such as 'id' or 'pt-br'. */
+function validateLocalePrefixes(
+	prefixes: unknown,
+): asserts prefixes is string[] {
+	if (
+		!Array.isArray(prefixes) ||
+		prefixes.some(
+			(prefix) =>
+				typeof prefix !== "string" ||
+				!/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(prefix),
+		)
+	)
+		throw new Error(
+			`[${ADAPTER_NAME}] localePrefixes must be path segments such as "id" or "pt-br"`,
+		);
+}
 
 /** Lowercases header names and rejects invalid or adapter-owned ones. */
 function validatePrerenderedHeaders(
@@ -749,6 +775,7 @@ function generateServerCode(opts: {
 	compress: boolean;
 	isrHosts: string[] | undefined;
 	isrOrigin: string;
+	localePrefixes: string[];
 	prerenderedHeaders: Record<string, string>;
 }): string {
 	const { serveAssets, envPrefix, idleTimeout, websocketModule } = opts;
@@ -771,6 +798,7 @@ const COMPRESS = ${JSON.stringify(opts.compress)};
 const ISR_HOSTS = ${JSON.stringify(opts.isrHosts ?? null)};
 const ISR_ORIGIN = ${JSON.stringify(opts.isrOrigin)};
 const PRERENDERED_HEADERS = ${JSON.stringify(opts.prerenderedHeaders)};
+const LOCALE_PREFIXES = ${JSON.stringify(opts.localePrefixes)};
 const ASSET_DIR = join(import.meta.dir, 'client', base);
 const PRERENDERED_DIR = join(import.meta.dir, 'prerendered');
 /**
@@ -925,9 +953,18 @@ function compareRouteSpecificity(a, b) {
 /** Bounded memo of dynamic-route scans; cleared when full so hostile URL spaces can't grow it. */
 const dynamicRouteCache = new Map();
 const MAX_ROUTE_CACHE = 2000;
+/** '/id/pricing' -> '/pricing' when 'id' is a locale prefix: the route that serves it. */
+function withoutLocale(relative) {
+  for (const prefix of LOCALE_PREFIXES) {
+    if (relative === '/' + prefix) return '/';
+    if (relative.startsWith('/' + prefix + '/')) return relative.slice(prefix.length + 1);
+  }
+  return relative;
+}
+
 function findRouteForPath(pathname) {
   if (base && pathname !== base && !pathname.startsWith(base + '/')) return undefined;
-  const relative = base ? pathname.slice(base.length) || '/' : pathname;
+  const relative = withoutLocale(base ? pathname.slice(base.length) || '/' : pathname);
   const fixed = staticRoutes.get(relative);
   if (fixed !== undefined || dynamicRoutes.length === 0) return fixed;
   let route = dynamicRouteCache.get(relative);
