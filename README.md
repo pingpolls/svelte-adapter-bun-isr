@@ -156,7 +156,7 @@ adapter({ localePrefixes: ['id'] });
 ```
 
 `/id/pricing` then follows `/pricing`'s `prerender` and `config.revalidate`, and
-`regenerate(['/id/pricing'])` renders it. Prerender the prefixed pages too (list them in
+`regenerate(['/id/pricing'])` renders it. A prefixed path under an ISR route with no file yet is rendered live rather than answered with the static 404, so your app can redirect it to the base-language page (or serve a page added since the build). Prerender the prefixed pages too (list them in
 `entries()` or link to them) so they exist from the first request.
 
 ### Short-lived cache for dynamic (SSR) routes

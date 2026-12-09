@@ -37,7 +37,9 @@ interface AdapterOptions {
 	/**
 	 * Language prefixes that a `reroute` hook strips before routing, such as `['id']` for
 	 * `/id/pricing` served by the `/pricing` route. Route lookup (ISR config, `regenerate`)
-	 * ignores the prefix; files and the cache stay keyed by the full path. Default: []
+	 * ignores the prefix; files and the cache stay keyed by the full path. A prefixed path
+	 * with no file renders live instead of the static 404, so the app can redirect it to the
+	 * base-language page. Default: []
 	 */
 	localePrefixes?: string[];
 	/**
@@ -962,6 +964,12 @@ function withoutLocale(relative) {
   return relative;
 }
 
+/** Whether a request path starts with one of LOCALE_PREFIXES ('/id', '/id/...'). */
+function hasLocalePrefix(pathname) {
+  const relative = base ? pathname.slice(base.length) || '/' : pathname;
+  return withoutLocale(relative) !== relative;
+}
+
 function findRouteForPath(pathname) {
   if (base && pathname !== base && !pathname.startsWith(base + '/')) return undefined;
   const relative = withoutLocale(base ? pathname.slice(base.length) || '/' : pathname);
@@ -1758,7 +1766,9 @@ const bunServer = ROLE === 'background' ? null : Bun.serve({
           regenerateIsr(pathname, { background: true }); // writes to disk for the *next* request if it now exists
         }
       }
-      return notFound(request.method);
+      // A language prefix with no page yet renders live instead: the app may
+      // send it to the base-language page, or render a page added since.
+      if (!hasLocalePrefix(pathname)) return notFound(request.method);
     }
 
     /** 3b. \`prerender = true\` route, file not in the build: it can never exist, so 404 without touching SSR/DB. */

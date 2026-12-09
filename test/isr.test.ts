@@ -339,6 +339,13 @@ describe("Manual regeneration API & dynamic ISR routes", () => {
 		expect(await page.text()).toContain("Hello World");
 	});
 
+	test("a locale-prefixed path with no file renders live, not the static 404", async () => {
+		const response = await fetch(`${baseUrl}/id/isr/never-prerendered`);
+		// The fixture has no such todo: SvelteKit's own 404 page, not the adapter's.
+		expect(response.status).toBe(404);
+		expect(response.headers.get("x-frame-options")).toBeNull();
+	});
+
 	test("Route id with entries() expands every param set", async () => {
 		const result = await postRegenerate(["/isr/todo/[id]"]);
 		expect(result.failed).toEqual([]);
