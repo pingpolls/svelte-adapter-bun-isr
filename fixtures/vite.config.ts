@@ -8,6 +8,8 @@ export default defineConfig({
 		tailwindcss(),
 		sveltekit({
 			adapter: BunISRAdapter({
+				// `src/hooks.ts` reroutes /id/... to the unprefixed route.
+				localePrefixes: ["id"],
 				precompress: false,
 				// Served on prerendered/ISR pages and the adapter's 404, which skip `handle`.
 				prerenderedHeaders: { "X-Frame-Options": "DENY" },

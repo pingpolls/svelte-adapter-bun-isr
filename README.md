@@ -54,6 +54,7 @@ bun run build/index.js
 | `cluster` | `true` | Spawn one worker per CPU core behind `SO_REUSEPORT`. Set `false` if something else already manages process count (PM2, k8s HPA, fly.io) — running both multiplies your worker count |
 | `isrHosts` | omitted | Exact, case-insensitive DNS hostname allowlist for **all** prerendered files and unknown-ISR interception. Omitted allows every host (backward compatible); `[]` disables both interceptions. No schemes, ports, wildcards, or paths; request ports are ignored |
 | `isrOrigin` | `'http://isr-worker'` | HTTP(S) origin used by HTML/data regeneration and fallback-404 rendering. An optional trailing `/` is accepted; credentials, other paths, queries, and fragments are rejected at build time |
+| `localePrefixes` | `[]` | Language prefixes that your `reroute` hook strips, such as `['id']` when `/id/pricing` is served by the `/pricing` route (Paraglide and similar i18n libraries). ISR config and `regenerate()` look up the route without the prefix; files and the cache stay keyed by the full path, so `/id/pricing` and `/pricing` are separate pages. Each prefix is one path segment such as `id` or `pt-br` |
 | `prerenderedHeaders` | `{}` | Extra response headers (for example HSTS, CSP, `Cache-Control`) on prerendered/ISR pages and the adapter's own 404. Those are served from disk without running SvelteKit's `handle`, so headers set there never reach them. Client assets and SSR responses are untouched; `content-type`, `content-encoding`, `content-length` and `vary` stay the adapter's |
 
 ### Compression
@@ -143,6 +144,20 @@ export const entries = async () => (await getSlugs()).map((slug) => ({ slug }));
 ```
 
 `entries()` is what SvelteKit itself already uses to know which params to prerender at build time — this adapter reuses it for manual regeneration too (see below).
+
+### Language prefixes
+
+A `reroute` hook that serves `/id/pricing` from the `/pricing` route (as Paraglide's
+`deLocalizeUrl` does) needs the adapter to know the prefix, or `/id/...` pages are never
+treated as ISR pages:
+
+```js
+adapter({ localePrefixes: ['id'] });
+```
+
+`/id/pricing` then follows `/pricing`'s `prerender` and `config.revalidate`, and
+`regenerate(['/id/pricing'])` renders it. A prefixed path under an ISR route with no file yet is rendered live rather than answered with the static 404, so your app can redirect it to the base-language page (or serve a page added since the build). Prerender the prefixed pages too (list them in
+`entries()` or link to them) so they exist from the first request.
 
 ### Short-lived cache for dynamic (SSR) routes
 

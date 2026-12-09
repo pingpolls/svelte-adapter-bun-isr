@@ -242,6 +242,17 @@ describe("ISR option validation", () => {
 	});
 });
 
+describe("localePrefixes", () => {
+	test("accepts language segments and refuses anything else", () => {
+		expect(() => adapter({ localePrefixes: ["id", "pt-br"] })).not.toThrow();
+		for (const prefix of ["", "/id", "id/", "a", "..", "id fr"]) {
+			expect(() => adapter({ localePrefixes: [prefix] })).toThrow(
+				"localePrefixes",
+			);
+		}
+	});
+});
+
 describe("client address", () => {
 	let dir: string;
 	beforeAll(async () => {
